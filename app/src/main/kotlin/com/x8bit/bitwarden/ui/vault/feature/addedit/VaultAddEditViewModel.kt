@@ -34,6 +34,7 @@ import com.x8bit.bitwarden.data.auth.repository.model.UserState
 import com.x8bit.bitwarden.data.auth.repository.model.ValidatePasswordResult
 import com.x8bit.bitwarden.data.auth.repository.model.ValidatePinResult
 import com.x8bit.bitwarden.data.autofill.util.isActiveWithFido2Credentials
+import com.x8bit.bitwarden.data.credentials.util.ANDROID_BYPASS_DIGITAL_ASSET_LINKS_FIELD_NAME
 import com.x8bit.bitwarden.data.billing.manager.PremiumStateManager
 import com.x8bit.bitwarden.data.credentials.manager.BitwardenCredentialManager
 import com.x8bit.bitwarden.data.credentials.model.CreateCredentialRequest
@@ -371,6 +372,10 @@ class VaultAddEditViewModel @AssistedInject constructor(
             is VaultAddEditAction.Common.ToggleFavorite -> handleToggleFavorite(action)
             is VaultAddEditAction.Common.ToggleMasterPasswordReprompt -> {
                 handleToggleMasterPasswordReprompt(action)
+            }
+
+            is VaultAddEditAction.Common.ToggleBypassAssetLinksCheck -> {
+                handleToggleBypassAssetLinksCheck(action)
             }
 
             is VaultAddEditAction.Common.AttachmentsClick -> handleAttachmentsClick()
@@ -1114,6 +1119,38 @@ class VaultAddEditViewModel @AssistedInject constructor(
     ) {
         updateCommonContent { commonContent ->
             commonContent.copy(masterPasswordReprompt = action.isMasterPasswordReprompt)
+        }
+    }
+
+    /**
+     * Enables or disables the per-cipher Digital Asset Links bypass by adding or removing the
+     * boolean custom field named [ANDROID_BYPASS_DIGITAL_ASSET_LINKS_FIELD_NAME].
+     *
+     * - Enabled: ensures a single [VaultAddEditState.Custom.BooleanField] with that name exists and
+     *   is set to `true` (an existing field is updated in place; no duplicate is created).
+     * - Disabled: removes any custom field with that name.
+     */
+    private fun handleToggleBypassAssetLinksCheck(
+        action: VaultAddEditAction.Common.ToggleBypassAssetLinksCheck,
+    ) {
+        updateCommonContent { commonContent ->
+            val withoutField = commonContent.customFieldData.filterNot { customField ->
+                customField.name == ANDROID_BYPASS_DIGITAL_ASSET_LINKS_FIELD_NAME
+            }
+            val updatedFields = if (action.isEnabled) {
+                val existing = commonContent.customFieldData.firstOrNull { customField ->
+                    customField.name == ANDROID_BYPASS_DIGITAL_ASSET_LINKS_FIELD_NAME
+                }
+                withoutField + VaultAddEditState.Custom.BooleanField(
+                    itemId = (existing as? VaultAddEditState.Custom.BooleanField)?.itemId
+                        ?: UUID.randomUUID().toString(),
+                    name = ANDROID_BYPASS_DIGITAL_ASSET_LINKS_FIELD_NAME,
+                    value = true,
+                )
+            } else {
+                withoutField
+            }
+            commonContent.copy(customFieldData = updatedFields)
         }
     }
 
@@ -3762,6 +3799,15 @@ sealed class VaultAddEditAction {
          * Password Re-prompt toggle.
          */
         data class ToggleMasterPasswordReprompt(val isMasterPasswordReprompt: Boolean) : Common()
+
+        /**
+         * Fired when the "Bypass Digital Asset Links check" toggle is changed on a login item.
+         *
+         * @property isEnabled The new state of the toggle. When `true`, a boolean custom field named
+         * [ANDROID_BYPASS_DIGITAL_ASSET_LINKS_FIELD_NAME] is created/set to `true`; when `false`, it
+         * is removed.
+         */
+        data class ToggleBypassAssetLinksCheck(val isEnabled: Boolean) : Common()
 
         /**
          * Fired when the notes text input is changed.

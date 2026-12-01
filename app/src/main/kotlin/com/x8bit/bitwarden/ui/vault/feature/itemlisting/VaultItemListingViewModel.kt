@@ -57,6 +57,7 @@ import com.x8bit.bitwarden.data.credentials.model.GetCredentialsRequest
 import com.x8bit.bitwarden.data.credentials.model.ProviderGetPasswordCredentialRequest
 import com.x8bit.bitwarden.data.credentials.model.UserVerificationRequirement
 import com.x8bit.bitwarden.data.credentials.model.ValidateOriginResult
+import com.x8bit.bitwarden.data.credentials.util.shouldBypassDigitalAssetLinksValidation
 import com.x8bit.bitwarden.data.credentials.parser.RelyingPartyParser
 import com.x8bit.bitwarden.data.credentials.repository.PrivilegedAppRepository
 import com.x8bit.bitwarden.data.credentials.util.getCreatePasskeyCredentialRequestOrNull
@@ -1187,6 +1188,29 @@ class VaultItemListingViewModel @AssistedInject constructor(
             }
 
         viewModelScope.launch {
+            // Authoritative, per-cipher Digital Asset Links gate for passkey registration. The
+            // selected cipher's ANDROID_BYPASS_DIGITALASSETSLINK override is honored here, so the
+            // check is bypassed only for that cipher; verification stays enabled by default for
+            // every other cipher. This runs at the single registration chokepoint so it covers all
+            // entry points (direct selection, user-verification success, and discouraged UV).
+            val relyingPartyId = relyingPartyParser.parse(createRequest)
+            val validateOriginResult = relyingPartyId?.let {
+                originManager.validateOrigin(
+                    relyingPartyId = it,
+                    callingAppInfo = providerRequest.callingAppInfo,
+                    bypassAssetLinksValidation =
+                        cipherView.shouldBypassDigitalAssetLinksValidation(),
+                )
+            }
+            if (validateOriginResult is ValidateOriginResult.Error) {
+                handleOriginValidationFail(
+                    error = validateOriginResult,
+                    callingAppInfo = providerRequest.callingAppInfo,
+                    selectedCipherId = cipherView.id,
+                )
+                return@launch
+            }
+
             val result: Fido2RegisterCredentialResult =
                 bitwardenCredentialManager.registerFido2Credential(
                     userId = activeUserId,
@@ -1237,6 +1261,8 @@ class VaultItemListingViewModel @AssistedInject constructor(
                 .validateOrigin(
                     relyingPartyId = relyingPartyId,
                     callingAppInfo = request.callingAppInfo,
+                    bypassAssetLinksValidation =
+                        cipherView.shouldBypassDigitalAssetLinksValidation(),
                 )
 
             when (validateOriginResult) {
@@ -2367,11 +2393,19 @@ class VaultItemListingViewModel @AssistedInject constructor(
                 )
             when (validateOriginResult) {
                 is ValidateOriginResult.Error -> {
-                    handleOriginValidationFail(
-                        error = validateOriginResult,
-                        callingAppInfo = action.request.callingAppInfo,
-                        selectedCipherId = null,
-                    )
+                    if (shouldShowTrustPrompt(validateOriginResult)) {
+                        // Privileged-app trust prompts are unaffected by the per-cipher bypass.
+                        handleOriginValidationFail(
+                            error = validateOriginResult,
+                            callingAppInfo = action.request.callingAppInfo,
+                            selectedCipherId = null,
+                        )
+                    } else {
+                        // Defer Digital Asset Links enforcement to the per-cipher check performed
+                        // when the user selects the target cipher (see registerFido2CredentialToCipher),
+                        // so a cipher opted into ANDROID_BYPASS_DIGITALASSETSLINK can still be chosen.
+                        observeVaultData()
+                    }
                 }
 
                 is ValidateOriginResult.Success -> {
@@ -2488,12 +2522,27 @@ class VaultItemListingViewModel @AssistedInject constructor(
                 }
 
                 is ValidateOriginResult.Error -> {
-                    handleOriginValidationFail(
-                        error = validateOriginResult,
-                        callingAppInfo = callingAppInfo,
-                        selectedCipherId = null,
+                    if (shouldShowTrustPrompt(validateOriginResult)) {
+                        // Privileged-app trust prompts are unaffected by the per-cipher bypass.
+                        handleOriginValidationFail(
+                            error = validateOriginResult,
+                            callingAppInfo = callingAppInfo,
+                            selectedCipherId = null,
+                        )
+                        return@launch
+                    }
+                    // Populate credential entries even when Digital Asset Links validation fails so
+                    // that ciphers opted into ANDROID_BYPASS_DIGITALASSETSLINK can still appear in
+                    // the system picker. The authoritative, per-cipher Digital Asset Links check is
+                    // enforced later during assertion (see authenticateFido2Credential).
+                    sendAction(
+                        VaultItemListingsAction.Internal.GetCredentialEntriesResultReceive(
+                            userId = request.userId,
+                            result = bitwardenCredentialManager.getCredentialEntries(
+                                getCredentialsRequest = request,
+                            ),
+                        ),
                     )
-                    return@launch
                 }
             }
         }

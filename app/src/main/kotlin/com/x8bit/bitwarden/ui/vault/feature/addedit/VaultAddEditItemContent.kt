@@ -32,6 +32,7 @@ import com.bitwarden.ui.platform.components.model.CardStyle
 import com.bitwarden.ui.platform.resource.BitwardenDrawable
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.util.asText
+import com.x8bit.bitwarden.data.credentials.util.ANDROID_BYPASS_DIGITAL_ASSET_LINKS_FIELD_NAME
 import com.x8bit.bitwarden.data.platform.repository.model.UriMatchType
 import com.x8bit.bitwarden.ui.platform.composition.util.vfo1Foundation
 import com.x8bit.bitwarden.ui.platform.manager.permissions.PermissionsManager
@@ -252,6 +253,13 @@ fun CoachMarkScope<AddEditItemCoachMark>.VaultAddEditContent(
                 vaultAddEditLoginItems(
                     loginState = state.type,
                     loginItemTypeHandlers = loginItemTypeHandlers,
+                    isBypassAssetLinksCheckEnabled = state.common.customFieldData.any { field ->
+                        field is VaultAddEditState.Custom.BooleanField &&
+                            field.name == ANDROID_BYPASS_DIGITAL_ASSET_LINKS_FIELD_NAME &&
+                            field.value
+                    },
+                    onBypassAssetLinksCheckChange =
+                        commonTypeHandlers.onToggleBypassAssetLinksCheck,
                     windowAdaptiveInfo = windowAdaptiveInfo,
                     onTotpSetupClick = {
                         if (permissionsManager.checkPermission(Manifest.permission.CAMERA)) {

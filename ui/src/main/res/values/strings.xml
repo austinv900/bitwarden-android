@@ -1448,4 +1448,6 @@ Do you want to switch to this account?</string>
     <string name="turn_on_in_x">Turn on in %1$s</string>
     <string name="having_trouble_get_help">Having trouble? Get help</string>
     <string name="text_to_share_required">Text to share (required)</string>
+    <string name="bypass_digital_asset_links_check">Bypass Digital Asset Links check</string>
+    <string name="bypass_digital_asset_links_check_description">Skips Google\'s Digital Asset Links (app-origin) verification for this login when using its passkey. This weakens phishing protection and is intended only for apps that haven\'t adopted Android\'s dynamic signing-certificate fingerprinting. Verification stays on for all other logins.</string>
 </resources>
