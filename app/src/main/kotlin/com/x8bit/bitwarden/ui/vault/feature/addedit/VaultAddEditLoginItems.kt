@@ -33,6 +33,7 @@ import com.bitwarden.ui.platform.components.field.BitwardenTextField
 import com.bitwarden.ui.platform.components.header.BitwardenListHeaderText
 import com.bitwarden.ui.platform.components.model.CardStyle
 import com.bitwarden.ui.platform.components.text.BitwardenClickableText
+import com.bitwarden.ui.platform.components.toggle.BitwardenSwitch
 import com.bitwarden.ui.platform.resource.BitwardenDrawable
 import com.bitwarden.ui.platform.resource.BitwardenString
 import com.bitwarden.ui.platform.theme.BitwardenTheme
@@ -49,6 +50,8 @@ fun LazyListScope.vaultAddEditLoginItems(
     coachMarkScope: CoachMarkScope<AddEditItemCoachMark>,
     loginState: VaultAddEditState.ViewState.Content.ItemType.Login,
     loginItemTypeHandlers: VaultAddEditLoginTypeHandlers,
+    isBypassAssetLinksCheckEnabled: Boolean,
+    onBypassAssetLinksCheckChange: (Boolean) -> Unit,
     windowAdaptiveInfo: WindowAdaptiveInfo,
     onTotpSetupClick: () -> Unit,
     onNextCoachMark: () -> Unit,
@@ -104,6 +107,23 @@ fun LazyListScope.vaultAddEditLoginItems(
                     .standardHorizontalMargin(),
             )
         }
+    }
+
+    item(key = "BypassAssetLinksCheckToggle") {
+        Spacer(modifier = Modifier.height(height = 8.dp))
+        BitwardenSwitch(
+            label = stringResource(id = BitwardenString.bypass_digital_asset_links_check),
+            subtext = stringResource(
+                id = BitwardenString.bypass_digital_asset_links_check_description,
+            ),
+            isChecked = isBypassAssetLinksCheckEnabled,
+            onCheckedChange = onBypassAssetLinksCheckChange,
+            cardStyle = CardStyle.Full,
+            modifier = Modifier
+                .testTag(tag = "BypassAssetLinksCheckToggle")
+                .fillMaxWidth()
+                .standardHorizontalMargin(),
+        )
     }
 
     item {

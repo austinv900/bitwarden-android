@@ -16,6 +16,8 @@ import com.x8bit.bitwarden.ui.vault.model.VaultCollection
  * @property onToggleFavorite Handles the action when the favorite toggle is changed.
  * @property onToggleMasterPasswordReprompt Handles the action when the master password
  * reprompt toggle is changed.
+ * @property onToggleBypassAssetLinksCheck Handles the action when the Digital Asset Links bypass
+ * toggle is changed.
  * @property onNotesTextChange Handles the action when the notes text is changed.
  * @property onPresentOwnerOptions Handles showing the list of ownership options.
  * @property onOwnerSelected Handles the action when a owner is select.
@@ -35,6 +37,7 @@ data class VaultAddEditCommonHandlers(
     val onNameTextChange: (String) -> Unit,
     val onToggleFavorite: (Boolean) -> Unit,
     val onToggleMasterPasswordReprompt: (Boolean) -> Unit,
+    val onToggleBypassAssetLinksCheck: (Boolean) -> Unit,
     val onNotesTextChange: (String) -> Unit,
     val onPresentOwnerOptions: () -> Unit,
     val onOwnerSelected: (String?) -> Unit,
@@ -84,6 +87,11 @@ data class VaultAddEditCommonHandlers(
                         VaultAddEditAction.Common.ToggleMasterPasswordReprompt(
                             isMasterPasswordReprompt,
                         ),
+                    )
+                },
+                onToggleBypassAssetLinksCheck = { isEnabled ->
+                    viewModel.trySendAction(
+                        VaultAddEditAction.Common.ToggleBypassAssetLinksCheck(isEnabled),
                     )
                 },
                 onNotesTextChange = { newNotes ->

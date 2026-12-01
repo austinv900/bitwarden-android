@@ -26,9 +26,21 @@ class OriginManagerImpl(
     override suspend fun validateOrigin(
         relyingPartyId: String,
         callingAppInfo: CallingAppInfo,
+        bypassAssetLinksValidation: Boolean,
     ): ValidateOriginResult {
         return if (callingAppInfo.isOriginPopulated()) {
+            // Privileged apps are validated against the signing-certificate allow lists; this path
+            // is unaffected by the Digital Asset Links bypass.
             validatePrivilegedAppOrigin(relyingPartyId, callingAppInfo)
+        } else if (bypassAssetLinksValidation) {
+            // The target cipher has explicitly opted into bypassing Google's Digital Asset Links
+            // verification. Skip only the asset-links check; all other FIDO2 validation still runs.
+            Timber.w(
+                "Bypassing Digital Asset Links validation for calling app %s due to a per-cipher " +
+                    "ANDROID_BYPASS_DIGITALASSETSLINK override.",
+                callingAppInfo.packageName,
+            )
+            ValidateOriginResult.Success(origin = null)
         } else {
             validateCallingApplicationAssetLinks(relyingPartyId, callingAppInfo)
         }
