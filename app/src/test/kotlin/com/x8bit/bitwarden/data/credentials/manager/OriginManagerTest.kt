@@ -270,6 +270,37 @@ class OriginManagerTest {
                 )
             }
         }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `validateOrigin should still validate privileged app signatures when bypass is set`() =
+        runTest {
+            coEvery {
+                mockAssetManager.readAsset(GOOGLE_ALLOW_LIST_FILENAME)
+            } returns DEFAULT_ALLOW_LIST.asSuccess()
+
+            val result = originManager.validateOrigin(
+                relyingPartyId = DEFAULT_ORIGIN,
+                callingAppInfo = mockPrivilegedAppInfo,
+                bypassAssetLinksValidation = true,
+            )
+
+            assertEquals(
+                ValidateOriginResult.Success("https://$DEFAULT_ORIGIN"),
+                result,
+            )
+            coVerify(exactly = 1) {
+                mockAssetManager.readAsset(GOOGLE_ALLOW_LIST_FILENAME)
+            }
+            coVerify(exactly = 0) {
+                mockDigitalAssetLinkService.checkDigitalAssetLinksRelations(
+                    sourceWebSite = any(),
+                    targetPackageName = any(),
+                    targetCertificateFingerprint = any(),
+                    relations = any(),
+                )
+            }
+        }
 }
 
 private const val DEFAULT_PACKAGE_NAME = "com.x8bit.bitwarden"

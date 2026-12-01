@@ -42,6 +42,9 @@ import com.bitwarden.vault.CipherListView
 import com.bitwarden.vault.CipherListViewType
 import com.bitwarden.vault.CipherRepromptType
 import com.bitwarden.vault.CipherType
+import com.bitwarden.vault.CipherView
+import com.bitwarden.vault.FieldType
+import com.bitwarden.vault.FieldView
 import com.x8bit.bitwarden.data.auth.datasource.disk.model.OnboardingStatus
 import com.x8bit.bitwarden.data.auth.repository.AuthRepository
 import com.x8bit.bitwarden.data.auth.repository.model.LogoutReason
@@ -70,6 +73,7 @@ import com.x8bit.bitwarden.data.credentials.model.createMockGetCredentialsReques
 import com.x8bit.bitwarden.data.credentials.model.createMockProviderGetPasswordCredentialRequest
 import com.x8bit.bitwarden.data.credentials.parser.RelyingPartyParser
 import com.x8bit.bitwarden.data.credentials.repository.PrivilegedAppRepository
+import com.x8bit.bitwarden.data.credentials.util.ANDROID_BYPASS_DIGITAL_ASSET_LINKS_FIELD_NAME
 import com.x8bit.bitwarden.data.platform.manager.FeatureFlagManager
 import com.x8bit.bitwarden.data.platform.manager.PolicyManager
 import com.x8bit.bitwarden.data.platform.manager.SpecialCircumstanceManager
@@ -4419,6 +4423,7 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
         runTest {
             setupMockUri()
             val mockGetCredentialsRequest = createMockGetCredentialsRequest(number = 1)
+            val mockCipherView = createMockCipherListView(number = 1)
             specialCircumstanceManager.specialCircumstance =
                 SpecialCircumstance.ProviderGetCredentials(
                     mockGetCredentialsRequest,
@@ -4429,12 +4434,13 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
                     callingAppInfo = any(),
                     bypassAssetLinksValidation = any(),
                 )
-            } returns ValidateOriginResult.Error.Unknown
+            } returns ValidateOriginResult.Error.PasskeyNotSupportedForApp
             coEvery {
                 bitwardenCredentialManager.getCredentialEntries(any())
             } returns emptyList<PublicKeyCredentialEntry>().asSuccess()
 
             val viewModel = createVaultItemListingViewModel()
+            mutableVaultDataStateFlow.value = loadedVaultData(mockCipherView)
 
             viewModel.eventFlow.test {
                 assertEquals(
@@ -4448,6 +4454,54 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
                 )
             }
             assertNull(viewModel.stateFlow.value.dialogState)
+            coVerify {
+                originManager.validateOrigin(
+                    relyingPartyId = DEFAULT_RELYING_PARTY_ID,
+                    callingAppInfo = mockCallingAppInfo,
+                    bypassAssetLinksValidation = false,
+                )
+                bitwardenCredentialManager.getCredentialEntries(
+                    getCredentialsRequest = mockGetCredentialsRequest,
+                )
+            }
+        }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `GetCredentialsRequest should show a trust prompt and not return entries when the calling app is not allowed`() =
+        runTest {
+            setupMockUri()
+            val mockGetCredentialsRequest = createMockGetCredentialsRequest(number = 1)
+            specialCircumstanceManager.specialCircumstance =
+                SpecialCircumstance.ProviderGetCredentials(
+                    mockGetCredentialsRequest,
+                )
+            coEvery {
+                originManager.validateOrigin(
+                    relyingPartyId = any(),
+                    callingAppInfo = any(),
+                    bypassAssetLinksValidation = any(),
+                )
+            } returns ValidateOriginResult.Error.PrivilegedAppNotAllowed
+
+            val viewModel = createVaultItemListingViewModel()
+            mutableVaultDataStateFlow.value = loadedVaultData(createMockCipherListView(number = 1))
+
+            assertEquals(
+                VaultItemListingState.DialogState.TrustPrivilegedAddPrompt(
+                    message = BitwardenString
+                        .passkey_operation_failed_because_browser_x_is_not_trusted
+                        .asText("mockPackageName"),
+                    selectedCipherId = null,
+                ),
+                viewModel.stateFlow.value.dialogState,
+            )
+            viewModel.eventFlow.test {
+                expectNoEvents()
+            }
+            coVerify(exactly = 0) {
+                bitwardenCredentialManager.getCredentialEntries(any())
+            }
         }
 
     @Suppress("MaxLineLength")
@@ -5280,6 +5334,175 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
                     selectedCipherView = any(),
                     callingAppInfo = any(),
                     origin = null,
+                )
+            }
+        }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `UserVerificationSuccess should bypass Digital Asset Links when registering a cipher that opts in`() =
+        runTest {
+            val optedInCipher = cipherViewOptedIntoAssetLinkBypass()
+            specialCircumstanceManager.specialCircumstance =
+                SpecialCircumstance.ProviderCreateCredential(
+                    createCredentialRequest = createMockCreateCredentialRequest(number = 1),
+                )
+            stubPerCipherDigitalAssetLinksCheck()
+            coEvery {
+                bitwardenCredentialManager.registerFido2Credential(
+                    userId = any(),
+                    callingAppInfo = any(),
+                    createPublicKeyCredentialRequest = any(),
+                    selectedCipherView = any(),
+                )
+            } returns Fido2RegisterCredentialResult.Success(responseJson = "mockResponse")
+
+            setupFido2CreateRequest()
+            val viewModel = createVaultItemListingViewModel()
+            viewModel.trySendAction(
+                VaultItemListingsAction.UserVerificationSuccess(
+                    selectedCipherView = optedInCipher,
+                ),
+            )
+
+            coVerify(exactly = 1) {
+                originManager.validateOrigin(
+                    relyingPartyId = DEFAULT_RELYING_PARTY_ID,
+                    callingAppInfo = mockCallingAppInfo,
+                    bypassAssetLinksValidation = true,
+                )
+                bitwardenCredentialManager.registerFido2Credential(
+                    userId = DEFAULT_ACCOUNT.userId,
+                    createPublicKeyCredentialRequest = any(),
+                    selectedCipherView = optedInCipher,
+                    callingAppInfo = mockCallingAppInfo,
+                )
+            }
+        }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `UserVerificationSuccess should enforce Digital Asset Links when registering a cipher that does not opt in`() =
+        runTest {
+            specialCircumstanceManager.specialCircumstance =
+                SpecialCircumstance.ProviderCreateCredential(
+                    createCredentialRequest = createMockCreateCredentialRequest(number = 1),
+                )
+            stubPerCipherDigitalAssetLinksCheck()
+
+            setupFido2CreateRequest()
+            val viewModel = createVaultItemListingViewModel()
+            viewModel.trySendAction(
+                VaultItemListingsAction.UserVerificationSuccess(
+                    selectedCipherView = createMockCipherView(number = 1),
+                ),
+            )
+
+            assertEquals(
+                VaultItemListingState.DialogState.CredentialManagerOperationFail(
+                    title = BitwardenString.an_error_has_occurred.asText(),
+                    message = BitwardenString.passkeys_not_supported_for_this_app.asText(),
+                ),
+                viewModel.stateFlow.value.dialogState,
+            )
+            coVerify(exactly = 0) {
+                bitwardenCredentialManager.registerFido2Credential(
+                    userId = any(),
+                    callingAppInfo = any(),
+                    createPublicKeyCredentialRequest = any(),
+                    selectedCipherView = any(),
+                )
+            }
+            coVerify(atLeast = 1) {
+                originManager.validateOrigin(
+                    relyingPartyId = DEFAULT_RELYING_PARTY_ID,
+                    callingAppInfo = mockCallingAppInfo,
+                    bypassAssetLinksValidation = false,
+                )
+            }
+        }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `UserVerificationSuccess should bypass Digital Asset Links when authenticating a cipher that opts in`() =
+        runTest {
+            val optedInCipher = cipherViewOptedIntoAssetLinkBypass()
+            specialCircumstanceManager.specialCircumstance = SpecialCircumstance.Fido2Assertion(
+                fido2AssertionRequest = createMockFido2CredentialAssertionRequest(number = 1)
+                    .copy(cipherId = "mockId-1"),
+            )
+            stubPerCipherDigitalAssetLinksCheck()
+            coEvery {
+                bitwardenCredentialManager.authenticateFido2Credential(
+                    userId = any(),
+                    callingAppInfo = any(),
+                    request = any(),
+                    selectedCipherView = any(),
+                    origin = any(),
+                )
+            } returns Fido2CredentialAssertionResult.Success(responseJson = "mockResponse")
+
+            val viewModel = createVaultItemListingViewModel()
+            viewModel.trySendAction(
+                VaultItemListingsAction.UserVerificationSuccess(
+                    selectedCipherView = optedInCipher,
+                ),
+            )
+
+            coVerify(exactly = 1) {
+                originManager.validateOrigin(
+                    relyingPartyId = DEFAULT_RELYING_PARTY_ID,
+                    callingAppInfo = mockCallingAppInfo,
+                    bypassAssetLinksValidation = true,
+                )
+                bitwardenCredentialManager.authenticateFido2Credential(
+                    userId = DEFAULT_ACCOUNT.userId,
+                    request = any(),
+                    selectedCipherView = optedInCipher,
+                    callingAppInfo = mockCallingAppInfo,
+                    origin = null,
+                )
+            }
+        }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `UserVerificationSuccess should enforce Digital Asset Links when authenticating a cipher that does not opt in`() =
+        runTest {
+            specialCircumstanceManager.specialCircumstance = SpecialCircumstance.Fido2Assertion(
+                fido2AssertionRequest = createMockFido2CredentialAssertionRequest(number = 1)
+                    .copy(cipherId = "mockId-1"),
+            )
+            stubPerCipherDigitalAssetLinksCheck()
+
+            val viewModel = createVaultItemListingViewModel()
+            viewModel.trySendAction(
+                VaultItemListingsAction.UserVerificationSuccess(
+                    selectedCipherView = createMockCipherView(number = 1),
+                ),
+            )
+
+            assertEquals(
+                VaultItemListingState.DialogState.CredentialManagerOperationFail(
+                    title = BitwardenString.an_error_has_occurred.asText(),
+                    message = BitwardenString.passkeys_not_supported_for_this_app.asText(),
+                ),
+                viewModel.stateFlow.value.dialogState,
+            )
+            coVerify(exactly = 0) {
+                bitwardenCredentialManager.authenticateFido2Credential(
+                    userId = any(),
+                    callingAppInfo = any(),
+                    request = any(),
+                    selectedCipherView = any(),
+                    origin = any(),
+                )
+            }
+            coVerify(exactly = 1) {
+                originManager.validateOrigin(
+                    relyingPartyId = DEFAULT_RELYING_PARTY_ID,
+                    callingAppInfo = mockCallingAppInfo,
+                    bypassAssetLinksValidation = false,
                 )
             }
         }
@@ -6778,6 +7001,54 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
         every {
             ProviderCreateCredentialRequest.fromBundle(any())
         } returns mockProviderCreateCredentialRequest
+    }
+
+    private fun loadedVaultData(
+        cipherListView: CipherListView,
+    ): DataState.Loaded<VaultData> =
+        DataState.Loaded(
+            data = VaultData(
+                decryptCipherListResult = createMockDecryptCipherListResult(
+                    number = 1,
+                    successes = listOf(cipherListView),
+                ),
+                folderViewList = listOf(createMockFolderView(number = 1)),
+                collectionViewList = listOf(createMockCollectionView(number = 1)),
+                sendViewList = listOf(createMockSendView(number = 1)),
+            ),
+        )
+
+    private fun cipherViewOptedIntoAssetLinkBypass(): CipherView =
+        createMockCipherView(
+            number = 1,
+            fields = listOf(
+                FieldView(
+                    name = ANDROID_BYPASS_DIGITAL_ASSET_LINKS_FIELD_NAME,
+                    value = "true",
+                    type = FieldType.BOOLEAN,
+                    linkedId = null,
+                ),
+            ),
+        )
+
+    /**
+     * Request-level checks pass `bypassAssetLinksValidation = false`. The per-cipher field is
+     * what flips the flag at register and assert time.
+     */
+    private fun stubPerCipherDigitalAssetLinksCheck() {
+        coEvery {
+            originManager.validateOrigin(
+                relyingPartyId = any(),
+                callingAppInfo = any(),
+                bypassAssetLinksValidation = any(),
+            )
+        } answers {
+            if (thirdArg<Boolean>()) {
+                ValidateOriginResult.Success(origin = null)
+            } else {
+                ValidateOriginResult.Error.PasskeyNotSupportedForApp
+            }
+        }
     }
 
     private fun setupMockUri() {
