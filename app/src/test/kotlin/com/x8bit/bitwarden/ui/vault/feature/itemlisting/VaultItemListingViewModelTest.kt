@@ -244,6 +244,7 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
             validateOrigin(
                 relyingPartyId = any(),
                 callingAppInfo = any(),
+                bypassAssetLinksValidation = any(),
             )
         } returns ValidateOriginResult.Success(null)
     }
@@ -380,7 +381,7 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
                     createCredentialRequest = createCredentialRequest,
                 )
             coEvery {
-                originManager.validateOrigin(any(), any())
+                originManager.validateOrigin(any(), any(), any())
             } returns ValidateOriginResult.Success(null)
 
             setupFido2CreateRequest()
@@ -3059,7 +3060,7 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
                 ),
             )
             coEvery {
-                originManager.validateOrigin(any(), any())
+                originManager.validateOrigin(any(), any(), any())
             } returns ValidateOriginResult.Success("")
 
             mockFilteredCiphers = listOf(cipherView1)
@@ -3117,7 +3118,7 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
                 viewModel.stateFlow.value,
             )
             coVerify {
-                originManager.validateOrigin(any(), any())
+                originManager.validateOrigin(any(), any(), any())
             }
         }
 
@@ -3934,6 +3935,7 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
             originManager.validateOrigin(
                 relyingPartyId = DEFAULT_RELYING_PARTY_ID,
                 callingAppInfo = mockCallingAppInfo,
+                bypassAssetLinksValidation = any(),
             )
         } returns ValidateOriginResult.Success("mockOrigin")
 
@@ -3941,36 +3943,38 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
         createVaultItemListingViewModel()
 
         coVerify(ordering = Ordering.ORDERED) {
-            originManager.validateOrigin(any(), any())
+            originManager.validateOrigin(any(), any(), any())
             vaultRepository.vaultDataStateFlow
         }
     }
 
+    @Suppress("MaxLineLength")
     @Test
-    fun `ValidateOriginResult should update dialog state on Unknown error`() = runTest {
-        val mockCredentialsRequest = createMockCreateCredentialRequest(number = 1)
-        specialCircumstanceManager.specialCircumstance =
-            SpecialCircumstance.ProviderCreateCredential(
-                mockCredentialsRequest,
-            )
-        coEvery {
-            originManager.validateOrigin(
-                relyingPartyId = DEFAULT_RELYING_PARTY_ID,
-                callingAppInfo = mockCallingAppInfo,
-            )
-        } returns ValidateOriginResult.Error.Unknown
+    fun `ValidateOriginResult Unknown should keep the loading dialog so a cipher can still be chosen`() =
+        runTest {
+            val mockCredentialsRequest = createMockCreateCredentialRequest(number = 1)
+            specialCircumstanceManager.specialCircumstance =
+                SpecialCircumstance.ProviderCreateCredential(
+                    mockCredentialsRequest,
+                )
+            coEvery {
+                originManager.validateOrigin(
+                    relyingPartyId = DEFAULT_RELYING_PARTY_ID,
+                    callingAppInfo = mockCallingAppInfo,
+                    bypassAssetLinksValidation = any(),
+                )
+            } returns ValidateOriginResult.Error.Unknown
 
-        setupFido2CreateRequest()
-        val viewModel = createVaultItemListingViewModel()
+            setupFido2CreateRequest()
+            val viewModel = createVaultItemListingViewModel()
 
-        assertEquals(
-            VaultItemListingState.DialogState.CredentialManagerOperationFail(
-                BitwardenString.an_error_has_occurred.asText(),
-                BitwardenString.generic_error_message.asText(),
-            ),
-            viewModel.stateFlow.value.dialogState,
-        )
-    }
+            assertEquals(
+                VaultItemListingState.DialogState.Loading(
+                    message = BitwardenString.loading.asText(),
+                ),
+                viewModel.stateFlow.value.dialogState,
+            )
+        }
 
     @Test
     fun `ValidateOriginResult should show TrustPrivilegedAddPrompt dialog`() =
@@ -3983,6 +3987,7 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
                 originManager.validateOrigin(
                     relyingPartyId = DEFAULT_RELYING_PARTY_ID,
                     callingAppInfo = mockCallingAppInfo,
+                    bypassAssetLinksValidation = any(),
                 )
             } returns ValidateOriginResult.Error.PrivilegedAppNotAllowed
 
@@ -4002,7 +4007,7 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
 
     @Suppress("MaxLineLength")
     @Test
-    fun `ValidateOriginResult should update dialog state on PrivilegedAppSignatureNotFound error`() =
+    fun `ValidateOriginResult PrivilegedAppSignatureNotFound should keep the loading dialog`() =
         runTest {
             specialCircumstanceManager.specialCircumstance =
                 SpecialCircumstance.ProviderCreateCredential(
@@ -4012,6 +4017,7 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
                 originManager.validateOrigin(
                     relyingPartyId = DEFAULT_RELYING_PARTY_ID,
                     callingAppInfo = mockCallingAppInfo,
+                    bypassAssetLinksValidation = any(),
                 )
             } returns ValidateOriginResult.Error.PrivilegedAppSignatureNotFound
 
@@ -4019,9 +4025,8 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
             val viewModel = createVaultItemListingViewModel()
 
             assertEquals(
-                VaultItemListingState.DialogState.CredentialManagerOperationFail(
-                    BitwardenString.an_error_has_occurred.asText(),
-                    BitwardenString.passkey_operation_failed_because_browser_signature_does_not_match.asText(),
+                VaultItemListingState.DialogState.Loading(
+                    message = BitwardenString.loading.asText(),
                 ),
                 viewModel.stateFlow.value.dialogState,
             )
@@ -4029,7 +4034,7 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
 
     @Suppress("MaxLineLength")
     @Test
-    fun `ValidateOriginResult should update dialog state on PasskeyNotSupportedForApp error`() =
+    fun `ValidateOriginResult PasskeyNotSupportedForApp should keep the loading dialog`() =
         runTest {
             specialCircumstanceManager.specialCircumstance =
                 SpecialCircumstance.ProviderCreateCredential(
@@ -4039,6 +4044,7 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
                 originManager.validateOrigin(
                     relyingPartyId = DEFAULT_RELYING_PARTY_ID,
                     callingAppInfo = mockCallingAppInfo,
+                    bypassAssetLinksValidation = any(),
                 )
             } returns ValidateOriginResult.Error.PasskeyNotSupportedForApp
 
@@ -4046,9 +4052,8 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
             val viewModel = createVaultItemListingViewModel()
 
             assertEquals(
-                VaultItemListingState.DialogState.CredentialManagerOperationFail(
-                    BitwardenString.an_error_has_occurred.asText(),
-                    BitwardenString.passkeys_not_supported_for_this_app.asText(),
+                VaultItemListingState.DialogState.Loading(
+                    message = BitwardenString.loading.asText(),
                 ),
                 viewModel.stateFlow.value.dialogState,
             )
@@ -4056,7 +4061,7 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
 
     @Suppress("MaxLineLength")
     @Test
-    fun `ValidateOriginResult should update dialog state on AssetLinkNotFound error`() =
+    fun `ValidateOriginResult AssetLinkNotFound should keep the loading dialog`() =
         runTest {
             specialCircumstanceManager.specialCircumstance =
                 SpecialCircumstance.ProviderCreateCredential(
@@ -4066,6 +4071,7 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
                 originManager.validateOrigin(
                     relyingPartyId = DEFAULT_RELYING_PARTY_ID,
                     callingAppInfo = mockCallingAppInfo,
+                    bypassAssetLinksValidation = any(),
                 )
             } returns ValidateOriginResult.Error.AssetLinkNotFound
 
@@ -4073,9 +4079,8 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
             val viewModel = createVaultItemListingViewModel()
 
             assertEquals(
-                VaultItemListingState.DialogState.CredentialManagerOperationFail(
-                    BitwardenString.an_error_has_occurred.asText(),
-                    BitwardenString.passkey_operation_failed_because_of_missing_asset_links.asText(),
+                VaultItemListingState.DialogState.Loading(
+                    message = BitwardenString.loading.asText(),
                 ),
                 viewModel.stateFlow.value.dialogState,
             )
@@ -4267,7 +4272,11 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
                 bitwardenCredentialManager.getCredentialEntries(any())
             } returns emptyList<PublicKeyCredentialEntry>().asSuccess()
             coEvery {
-                originManager.validateOrigin(relyingPartyId = any(), callingAppInfo = any())
+                originManager.validateOrigin(
+                    relyingPartyId = any(),
+                    callingAppInfo = any(),
+                    bypassAssetLinksValidation = any(),
+                )
             } returns ValidateOriginResult.Success("mockOrigin")
             every {
                 vaultRepository
@@ -4404,42 +4413,41 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
             )
         }
 
+    @Suppress("MaxLineLength")
     @Test
-    fun `GetCredentialsRequest should display error dialog when origin validation fails`() =
+    fun `GetCredentialsRequest should still return entries when a non-privileged origin check fails`() =
         runTest {
             setupMockUri()
             val mockGetCredentialsRequest = createMockGetCredentialsRequest(number = 1)
-            val mockCipherView = createMockCipherListView(number = 1)
             specialCircumstanceManager.specialCircumstance =
                 SpecialCircumstance.ProviderGetCredentials(
                     mockGetCredentialsRequest,
                 )
             coEvery {
-                originManager.validateOrigin(relyingPartyId = any(), callingAppInfo = any())
+                originManager.validateOrigin(
+                    relyingPartyId = any(),
+                    callingAppInfo = any(),
+                    bypassAssetLinksValidation = any(),
+                )
             } returns ValidateOriginResult.Error.Unknown
-
-            val dataState = DataState.Loaded(
-                data = VaultData(
-                    decryptCipherListResult = createMockDecryptCipherListResult(
-                        number = 1,
-                        successes = listOf(mockCipherView),
-                    ),
-                    folderViewList = listOf(createMockFolderView(number = 1)),
-                    collectionViewList = listOf(createMockCollectionView(number = 1)),
-                    sendViewList = listOf(createMockSendView(number = 1)),
-                ),
-            )
+            coEvery {
+                bitwardenCredentialManager.getCredentialEntries(any())
+            } returns emptyList<PublicKeyCredentialEntry>().asSuccess()
 
             val viewModel = createVaultItemListingViewModel()
-            mutableVaultDataStateFlow.value = dataState
 
-            assertEquals(
-                VaultItemListingState.DialogState.CredentialManagerOperationFail(
-                    title = BitwardenString.an_error_has_occurred.asText(),
-                    message = BitwardenString.generic_error_message.asText(),
-                ),
-                viewModel.stateFlow.value.dialogState,
-            )
+            viewModel.eventFlow.test {
+                assertEquals(
+                    VaultItemListingEvent.CompleteProviderGetCredentialsRequest(
+                        result = GetCredentialsResult.Success(
+                            credentialEntries = emptyList(),
+                            userId = "mockUserId-1",
+                        ),
+                    ),
+                    awaitItem(),
+                )
+            }
+            assertNull(viewModel.stateFlow.value.dialogState)
         }
 
     @Suppress("MaxLineLength")
@@ -4669,7 +4677,7 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
             mutableVaultDataStateFlow.value = dataState
 
             coVerify(exactly = 0) {
-                originManager.validateOrigin(any(), any())
+                originManager.validateOrigin(any(), any(), any())
             }
             viewModel.stateFlow.test {
                 assertEquals(
@@ -4703,7 +4711,7 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
                     ?.successes
             } returns listOf(mockCipherListView)
             coEvery {
-                originManager.validateOrigin(any(), any())
+                originManager.validateOrigin(any(), any(), any())
             } returns ValidateOriginResult.Error.Unknown
 
             val dataState = DataState.Loaded(
@@ -6311,7 +6319,7 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
                 mockCallingAppInfo.getSignatureFingerprintAsHexString()
             } returns "mockSignature"
             coEvery {
-                originManager.validateOrigin(any(), any())
+                originManager.validateOrigin(any(), any(), any())
             } returns ValidateOriginResult.Error.PrivilegedAppNotAllowed
 
             setupFido2CreateRequest()
@@ -6388,6 +6396,7 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
                 originManager.validateOrigin(
                     relyingPartyId = DEFAULT_RELYING_PARTY_ID,
                     callingAppInfo = mockCallingAppInfo,
+                    bypassAssetLinksValidation = any(),
                 )
             } returns ValidateOriginResult.Error.PrivilegedAppNotAllowed
             coEvery {
@@ -6534,6 +6543,7 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
                 originManager.validateOrigin(
                     relyingPartyId = DEFAULT_RELYING_PARTY_ID,
                     callingAppInfo = mockCallingAppInfo,
+                    bypassAssetLinksValidation = any(),
                 )
             } returns ValidateOriginResult.Success("mockOrigin")
 

@@ -8,6 +8,7 @@ permissions: {}
 
 jobs:
   review:
+    if: github.repository == 'bitwarden/android'
     name: Review
     uses: bitwarden/gh-actions/.github/workflows/_review-code.yml@main
     secrets:

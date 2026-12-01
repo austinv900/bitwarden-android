@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-24.04
     # Only run on pushes that carry new commits (or a manual dispatch);
     # skip bare branch-creation pushes that have no commits
-    if: ${{ github.event_name != 'push' || github.event.head_commit != null }}
+    if: ${{ github.repository == 'bitwarden/android' && (github.event_name != 'push' || github.event.head_commit != null) }}
     steps:
       - name: Log in to Azure
         uses: bitwarden/gh-actions/azure-login@main

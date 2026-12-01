@@ -37,6 +37,7 @@ permissions:
 
 jobs:
   version:
+    if: github.repository == 'bitwarden/android'
     name: Calculate Version Name and Number
     uses: bitwarden/android/.github/workflows/_version.yml@main
     with:
@@ -47,6 +48,7 @@ jobs:
       patch_version: ${{ inputs.patch_version && '999' || '' }}
 
   build:
+    if: github.repository == 'bitwarden/android'
     name: Build Test Harness
     runs-on: ubuntu-24.04
     needs: version

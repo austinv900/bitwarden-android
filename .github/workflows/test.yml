@@ -16,6 +16,8 @@ env:
 
 jobs:
   test-sharded:
+    # Needs the org runner image and fastlane path. Fork CI runs the app unit tests instead.
+    if: github.repository == 'bitwarden/android'
     name: "Test ${{ matrix.group }}"
     runs-on: ubuntu-24.04
     permissions:
@@ -113,7 +115,7 @@ jobs:
     name: Coverage Notification
     runs-on: ubuntu-24.04
     needs: test-sharded
-    if: always() && !cancelled() && (github.event_name == 'push' || github.event_name == 'pull_request')
+    if: always() && !cancelled() && github.repository == 'bitwarden/android' && (github.event_name == 'push' || github.event_name == 'pull_request')
     permissions:
       pull-requests: write
 
@@ -145,7 +147,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions: {}
     needs: test-sharded
-    if: always()
+    if: always() && github.repository == 'bitwarden/android'
     steps:
       - name: Ensure sharded tests passed
         env:
