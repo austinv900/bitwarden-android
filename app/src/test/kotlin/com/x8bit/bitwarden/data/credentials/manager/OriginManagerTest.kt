@@ -80,6 +80,7 @@ class OriginManagerTest {
             val result = originManager.validateOrigin(
                 relyingPartyId = DEFAULT_ORIGIN,
                 callingAppInfo = mockPrivilegedAppInfo,
+                bypassAssetLinksValidation = false,
             )
             coVerify(exactly = 1) {
                 mockAssetManager.readAsset(GOOGLE_ALLOW_LIST_FILENAME)
@@ -104,6 +105,7 @@ class OriginManagerTest {
             val result = originManager.validateOrigin(
                 relyingPartyId = DEFAULT_ORIGIN,
                 callingAppInfo = mockPrivilegedAppInfo,
+                bypassAssetLinksValidation = false,
             )
             coVerify(exactly = 1) {
                 mockAssetManager.readAsset(GOOGLE_ALLOW_LIST_FILENAME)
@@ -132,6 +134,7 @@ class OriginManagerTest {
             val result = originManager.validateOrigin(
                 relyingPartyId = DEFAULT_ORIGIN,
                 callingAppInfo = mockPrivilegedAppInfo,
+                bypassAssetLinksValidation = false,
             )
             coVerify(exactly = 1) {
                 mockAssetManager.readAsset(GOOGLE_ALLOW_LIST_FILENAME)
@@ -161,6 +164,7 @@ class OriginManagerTest {
             val result = originManager.validateOrigin(
                 relyingPartyId = DEFAULT_ORIGIN,
                 callingAppInfo = mockPrivilegedAppInfo,
+                bypassAssetLinksValidation = false,
             )
 
             coVerify(exactly = 1) {
@@ -189,6 +193,7 @@ class OriginManagerTest {
             val result = originManager.validateOrigin(
                 relyingPartyId = DEFAULT_RELYING_PARTY_ID,
                 callingAppInfo = mockNonPrivilegedAppInfo,
+                bypassAssetLinksValidation = false,
             )
 
             assertEquals(
@@ -217,6 +222,7 @@ class OriginManagerTest {
                 originManager.validateOrigin(
                     relyingPartyId = DEFAULT_RELYING_PARTY_ID,
                     callingAppInfo = mockNonPrivilegedAppInfo,
+                    bypassAssetLinksValidation = false,
                 ),
             )
         }
@@ -239,8 +245,30 @@ class OriginManagerTest {
                 originManager.validateOrigin(
                     relyingPartyId = DEFAULT_RELYING_PARTY_ID,
                     callingAppInfo = mockNonPrivilegedAppInfo,
+                    bypassAssetLinksValidation = false,
                 ),
             )
+        }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `validateOrigin should skip asset links when bypass is set for a non-privileged app`() =
+        runTest {
+            val result = originManager.validateOrigin(
+                relyingPartyId = DEFAULT_RELYING_PARTY_ID,
+                callingAppInfo = mockNonPrivilegedAppInfo,
+                bypassAssetLinksValidation = true,
+            )
+
+            assertEquals(ValidateOriginResult.Success(null), result)
+            coVerify(exactly = 0) {
+                mockDigitalAssetLinkService.checkDigitalAssetLinksRelations(
+                    sourceWebSite = any(),
+                    targetPackageName = any(),
+                    targetCertificateFingerprint = any(),
+                    relations = any(),
+                )
+            }
         }
 }
 

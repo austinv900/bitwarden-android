@@ -40,6 +40,7 @@ permissions:
 
 jobs:
   version:
+    if: github.repository == 'bitwarden/android'
     name: Calculate Version Name and Number
     uses: bitwarden/android/.github/workflows/_version.yml@main
     with:
@@ -50,6 +51,7 @@ jobs:
       patch_version: ${{ inputs.patch_version && '999' || '' }}
 
   publish_playstore:
+    if: github.repository == 'bitwarden/android'
     name: Publish Authenticator Play Store artifacts
     needs:
       - version

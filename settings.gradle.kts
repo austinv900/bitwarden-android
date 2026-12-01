@@ -29,8 +29,18 @@ dependencyResolutionManagement {
             name = "GitHubPackages (Bitwarden)"
             url = uri("https://maven.pkg.github.com/bitwarden/sdk")
             credentials {
-                username = ""
-                password = userProperties["gitHubToken"] as String? ?: System.getenv("GITHUB_TOKEN")
+                // GitHub Packages rejects an empty username. Actions sets GITHUB_ACTOR, and
+                // fork CI also exports GPR_USER. Local builds keep using user.properties.
+                username = listOf(
+                    userProperties["gitHubUser"] as String?,
+                    System.getenv("GPR_USER"),
+                    System.getenv("GITHUB_ACTOR"),
+                ).firstOrNull { !it.isNullOrBlank() }.orEmpty()
+                password = listOf(
+                    userProperties["gitHubToken"] as String?,
+                    System.getenv("GITHUB_TOKEN"),
+                    System.getenv("GPR_TOKEN"),
+                ).firstOrNull { !it.isNullOrBlank() }
             }
         }
         if ((userProperties["localSdk"] as String?).toBoolean()) {

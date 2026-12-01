@@ -1,0 +1,310 @@
+# Build and unit-test this fork without Bitwarden's org secrets.
+#
+# Upstream workflows (Build, Test, review, Crowdin, …) log into Azure, sign with
+# private keystores, and publish to Play/Firebase. They are skipped on this fork.
+# Run this workflow from the Actions tab, or let it run on pushes to main.
+#
+# Release APK: :app:assembleFdroidRelease.
+# The release build type is minified and is not debuggable. The fdroid flavor is
+# the release variant that does not need google-services.json or Crashlytics
+# credentials. :app:assembleStandardRelease needs app/src/standardRelease/google-services.json,
+# which upstream downloads from Azure Key Vault and which is not in this repo.
+# :app:assembleRelease builds that standard variant too, so this workflow does not call it.
+#
+# Signing: the release build type has no signingConfig, so Gradle emits an unsigned APK.
+# This workflow signs that APK afterwards. With no keystore secrets it uses the debug
+# keystore checked into keystores/debug.keystore (installable, not a store signature).
+# Add the RELEASE_KEYSTORE_* secrets below for a key you control.
+
+name: Fork CI
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Create a GitHub Release and attach the signed release APK"
+        required: false
+        default: false
+        type: boolean
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: fork-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  packages: read
+
+jobs:
+  build-test-release:
+    name: Build, test, and publish release APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      # settings.gradle.kts reads these for maven.pkg.github.com/bitwarden/sdk.
+      # GITHUB_TOKEN is the workflow token; it can read public GitHub Packages.
+      # The username must be non-empty or Gradle will not send the credentials.
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GITHUB_ACTOR: ${{ github.actor }}
+      GPR_USER: ${{ github.actor }}
+      GPR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@3f131e8634966bd73d06cc69884922b02e6faf92 # v6.2.0
+
+      - name: Install Android SDK platform 37.1 and build-tools
+        id: sdk
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ]; then
+            if [ -d /usr/local/lib/android/sdk ]; then
+              SDK_ROOT=/usr/local/lib/android/sdk
+            else
+              SDK_ROOT="$RUNNER_TEMP/android-sdk"
+              mkdir -p "$SDK_ROOT"
+            fi
+          fi
+
+          if [ ! -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            echo "cmdline-tools are not on the runner image; installing them."
+            TMP="$(mktemp -d)"
+            curl -fsSL -o "$TMP/cmdtools.zip" \
+              https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            mkdir -p "$SDK_ROOT/cmdline-tools"
+            unzip -q "$TMP/cmdtools.zip" -d "$TMP"
+            rm -rf "$SDK_ROOT/cmdline-tools/latest"
+            mv "$TMP/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+          fi
+
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+
+          # compileSdk is 37 with minorApiLevel 1 (gradle/libs.versions.toml).
+          # AGP resolves that to the platforms;android-37.1 package.
+          if ! "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null \
+              | grep -E '(^| )platforms;android-37\.1( |$)' >/dev/null; then
+            echo "::error::sdkmanager cannot install platforms;android-37.1."
+            echo "compileSdk is 37 with minorApiLevel 1. Packages that mention android-37:"
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null \
+              | grep "android-37" || true
+            echo "If 37.1 is not listed, the SDK repository this runner can see does not ship it yet."
+            exit 1
+          fi
+
+          echo "Installing platforms;android-37.1"
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platforms;android-37.1" "platform-tools"
+
+          BUILD_TOOLS="$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null \
+            | awk '/build-tools;37\./ { print $1 }' | sort -V | tail -1)"
+          if [ -z "$BUILD_TOOLS" ]; then
+            BUILD_TOOLS="$("$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null \
+              | awk '/build-tools;36\./ { print $1 }' | sort -V | tail -1)"
+          fi
+          if [ -n "$BUILD_TOOLS" ]; then
+            echo "Installing $BUILD_TOOLS"
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "$BUILD_TOOLS"
+          else
+            echo "::warning::No build-tools 36.x or 37.x package was listed. AGP will try to download its default after the SDK licenses were accepted."
+          fi
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          {
+            echo "### Android SDK"
+            echo "Installed \`platforms;android-37.1\` for \`compileSdk\` 37.1."
+            if [ -n "$BUILD_TOOLS" ]; then
+              echo "Installed \`$BUILD_TOOLS\`."
+            else
+              echo "No build-tools 36/37 package was listed; AGP must download build-tools itself."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install the NDK used to package SDK native libraries
+        run: |
+          set -euo pipefail
+          # Configuring Gradle also resolves com.bitwarden:sdk-android from GitHub Packages.
+          VERSIONS="$(./gradlew -q printNdkVersion | sed -n 's/^ndkVersion=//p' | sort -u)"
+          if [ -z "$VERSIONS" ]; then
+            echo "::error::./gradlew printNdkVersion did not report an NDK version."
+            exit 1
+          fi
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          for NDK_VERSION in $VERSIONS; do
+            if [ -f "$ANDROID_HOME/ndk/$NDK_VERSION/source.properties" ]; then
+              echo "NDK $NDK_VERSION is already installed"
+              continue
+            fi
+            echo "Installing NDK $NDK_VERSION"
+            "$SDKMANAGER" --install "ndk;$NDK_VERSION"
+          done
+
+      - name: Assemble standard debug and run app unit tests
+        id: debug
+        run: |
+          set -euo pipefail
+          # standard is the default flavor. Unit tests are testStandardDebugUnitTest,
+          # not testDebugUnitTest.
+          ./gradlew --stacktrace \
+            :app:assembleStandardDebug \
+            :app:testStandardDebugUnitTest
+
+      - name: Assemble fdroid release
+        id: release
+        # Still produce an APK when unit tests fail. Skip when setup itself failed.
+        if: steps.debug.outcome == 'success' || steps.debug.outcome == 'failure'
+        run: |
+          set -euo pipefail
+          ./gradlew --stacktrace :app:assembleFdroidRelease
+
+      - name: Sign the release APK
+        id: sign
+        if: steps.release.outcome == 'success'
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          PUBLISH_RELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_release && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          mapfile -t APKS < <(find app/build/outputs/apk/fdroid/release -type f -name '*.apk' | sort)
+          if [ "${#APKS[@]}" -eq 0 ]; then
+            echo "::error::No fdroid release APK was produced under app/build/outputs/apk/fdroid/release."
+            find app/build/outputs/apk -type f -name '*.apk' || true
+            exit 1
+          fi
+
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          if [ -z "$BUILD_TOOLS" ] || [ ! -x "$BUILD_TOOLS/apksigner" ]; then
+            echo "::error::apksigner was not found under \$ANDROID_HOME/build-tools."
+            exit 1
+          fi
+
+          # Inside the workspace so actions/upload-artifact can read it. app/build is gitignored.
+          OUT_DIR="$GITHUB_WORKSPACE/app/build/fork-ci-release"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR"
+
+          if [ -n "${RELEASE_KEYSTORE_BASE64:-}" ] \
+              && [ -n "${RELEASE_KEYSTORE_PASSWORD:-}" ] \
+              && [ -n "${RELEASE_KEY_ALIAS:-}" ] \
+              && [ -n "${RELEASE_KEY_PASSWORD:-}" ]; then
+            SIGN_MODE="keystore"
+            SIGN_NOTE="Signed with the RELEASE_KEYSTORE_* secrets configured on this repository. This is still not Bitwarden's Play App Signing key."
+            KEYSTORE="$RUNNER_TEMP/release.keystore"
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+            SIGN_ARGS=(
+              --ks "$KEYSTORE"
+              --ks-key-alias "$RELEASE_KEY_ALIAS"
+              --ks-pass env:RELEASE_KEYSTORE_PASSWORD
+              --key-pass env:RELEASE_KEY_PASSWORD
+            )
+          else
+            SIGN_MODE="debug"
+            SIGN_NOTE="Signed with keystores/debug.keystore (alias androiddebugkey). The APK can be sideloaded. It is not signed for Play Store or F-Droid distribution. Add RELEASE_KEYSTORE_BASE64, RELEASE_KEYSTORE_PASSWORD, RELEASE_KEY_ALIAS, and RELEASE_KEY_PASSWORD to sign with your own key."
+            SIGN_ARGS=(
+              --ks "$GITHUB_WORKSPACE/keystores/debug.keystore"
+              --ks-key-alias androiddebugkey
+              --ks-pass pass:android
+              --key-pass pass:android
+            )
+          fi
+
+          for APK in "${APKS[@]}"; do
+            NAME="$(basename "$APK" .apk)"
+            SIGNED="$OUT_DIR/${NAME}.apk"
+            "$BUILD_TOOLS/apksigner" sign --out "$SIGNED" "${SIGN_ARGS[@]}" "$APK"
+            "$BUILD_TOOLS/apksigner" verify --verbose "$SIGNED"
+          done
+
+          {
+            echo "Variant: fdroidRelease (:app:assembleFdroidRelease)"
+            echo "Package: com.x8bit.bitwarden (release has no .dev suffix)"
+            echo "Minified: yes"
+            echo "Google Play services / Firebase: not included (fdroid flavor)"
+            echo "Signature: $SIGN_MODE"
+            echo "$SIGN_NOTE"
+          } > "$OUT_DIR/SIGNING.txt"
+
+          echo "sign_mode=$SIGN_MODE" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Release APK"
+            echo "$SIGN_NOTE"
+            echo
+            echo "Download it from the **fdroid-release-apk** artifact on this run."
+            if [ "$PUBLISH_RELEASE" = "true" ]; then
+              echo "A GitHub Release is created by the next step."
+            else
+              echo "To also attach it to a GitHub Release, run this workflow manually and check **Create a GitHub Release and attach the signed release APK**."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload release APK
+        if: steps.sign.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fdroid-release-apk
+          path: app/build/fork-ci-release/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload standard debug APK
+        if: success() || failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: standard-debug-apk
+          path: app/build/outputs/apk/standard/debug/*.apk
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: unit-test-reports
+          path: app/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: steps.sign.outcome == 'success' && github.event_name == 'workflow_dispatch' && inputs.publish_release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SIGN_MODE: ${{ steps.sign.outputs.sign_mode }}
+        run: |
+          set -euo pipefail
+          TAG="fork-ci-${GITHUB_RUN_ID}"
+          NOTES="$(mktemp)"
+          {
+            echo "fdroid release APK from workflow run ${GITHUB_RUN_NUMBER}."
+            echo
+            echo "Commit: ${GITHUB_SHA}"
+            echo "Signature: ${SIGN_MODE}"
+            echo
+            cat app/build/fork-ci-release/SIGNING.txt
+            echo
+            echo "This is not a Play Store or upstream Bitwarden release."
+          } > "$NOTES"
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Fork CI ${GITHUB_RUN_NUMBER}" \
+            --notes-file "$NOTES" \
+            app/build/fork-ci-release/*.apk
+          echo "Release: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"

@@ -9,6 +9,7 @@ on:
 
 jobs:
   crowdin-push:
+    if: github.repository == 'bitwarden/android'
     name: Crowdin Push - ${{ github.event_name }}
     runs-on: ubuntu-24.04
     permissions:
