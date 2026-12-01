@@ -36,8 +36,9 @@ env:
 jobs:
   label-pr:
     name: Label PR by Changed Files
+    # Bitwarden's label set does not exist on a fork, so gh pr edit --add-label fails.
     # only auto-label when PR is opened or new commits are pushed
-    if: ${{ inputs.label-pr || contains(fromJSON('["opened","reopened","synchronize"]'), github.event.action) }}
+    if: ${{ github.repository == 'bitwarden/android' && (inputs.label-pr || contains(fromJSON('["opened","reopened","synchronize"]'), github.event.action)) }}
     runs-on: ubuntu-24.04
     permissions:
       pull-requests: write # required to update labels
@@ -101,9 +102,10 @@ jobs:
 
   enforce-labels:
     name: Enforce PR labels
-    # label-pr is skipped on label events, so !cancelled() lets this job run after a skipped job
+    # label-pr is skipped on label events, so !cancelled() lets this job run after a skipped job.
+    # The t:* labels this enforces also exist only in the Bitwarden org repo.
     needs: label-pr
-    if: ${{ !cancelled() && !inputs.dry-run }}
+    if: ${{ github.repository == 'bitwarden/android' && !cancelled() && !inputs.dry-run }}
     permissions:
       pull-requests: read
     uses: ./.github/workflows/sdlc-enforce-labels.yml
