@@ -72,6 +72,7 @@ fun createMockCipherView(
     passwordHistory: List<PasswordHistoryView> = listOf(
         createMockPasswordHistoryView(number = number, clock),
     ),
+    fields: List<FieldView>? = listOf(createMockFieldView(number = number)),
 ): CipherView =
     CipherView(
         id = "mockId-$number",
@@ -97,7 +98,7 @@ fun createMockCipherView(
         },
         attachments = attachments,
         card = card,
-        fields = listOf(createMockFieldView(number = number)),
+        fields = fields,
         identity = createMockIdentityView(number = number).takeIf {
             cipherType == CipherType.IDENTITY
         },

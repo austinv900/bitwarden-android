@@ -166,15 +166,20 @@ jobs:
 
       - name: Assemble fdroid release
         id: release
-        # Still produce an APK when unit tests fail. Skip when setup itself failed.
-        if: steps.debug.outcome == 'success' || steps.debug.outcome == 'failure'
+        # Still produce an APK when unit tests fail. Skip when setup itself failed
+        # (debug is then skipped) or the job was cancelled.
+        # An if without a status function is rewritten to success() && <condition>,
+        # and success() is false after the unit-test step fails, so the step was
+        # skipped even though debug.outcome was failure. !cancelled() is a status
+        # function, so this outcome check is evaluated as written.
+        if: "${{ !cancelled() && (steps.debug.outcome == 'success' || steps.debug.outcome == 'failure') }}"
         run: |
           set -euo pipefail
           ./gradlew --stacktrace :app:assembleFdroidRelease
 
       - name: Sign the release APK
         id: sign
-        if: steps.release.outcome == 'success'
+        if: "${{ !cancelled() && steps.release.outcome == 'success' }}"
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
@@ -256,7 +261,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload release APK
-        if: steps.sign.outcome == 'success'
+        if: "${{ !cancelled() && steps.sign.outcome == 'success' }}"
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: fdroid-release-apk
@@ -283,7 +288,7 @@ jobs:
           retention-days: 14
 
       - name: Publish GitHub Release
-        if: steps.sign.outcome == 'success' && github.event_name == 'workflow_dispatch' && inputs.publish_release
+        if: "${{ !cancelled() && steps.sign.outcome == 'success' && github.event_name == 'workflow_dispatch' && inputs.publish_release }}"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SIGN_MODE: ${{ steps.sign.outputs.sign_mode }}
