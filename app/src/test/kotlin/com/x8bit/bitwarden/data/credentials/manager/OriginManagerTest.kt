@@ -252,8 +252,17 @@ class OriginManagerTest {
 
     @Suppress("MaxLineLength")
     @Test
-    fun `validateOrigin should skip asset links when bypass is set for a non-privileged app`() =
+    fun `validateOrigin should return Success with a null origin when asset links pass and bypass is set`() =
         runTest {
+            coEvery {
+                mockDigitalAssetLinkService.checkDigitalAssetLinksRelations(
+                    sourceWebSite = "https://$DEFAULT_RELYING_PARTY_ID",
+                    targetPackageName = DEFAULT_PACKAGE_NAME,
+                    targetCertificateFingerprint = DEFAULT_CERT_FINGERPRINT,
+                    relations = listOf("delegate_permission/common.handle_all_urls"),
+                )
+            } returns DEFAULT_ASSET_LINKS_CHECK_RESPONSE.asSuccess()
+
             val result = originManager.validateOrigin(
                 relyingPartyId = DEFAULT_RELYING_PARTY_ID,
                 callingAppInfo = mockNonPrivilegedAppInfo,
@@ -261,14 +270,66 @@ class OriginManagerTest {
             )
 
             assertEquals(ValidateOriginResult.Success(null), result)
-            coVerify(exactly = 0) {
+            coVerify(exactly = 1) {
                 mockDigitalAssetLinkService.checkDigitalAssetLinksRelations(
-                    sourceWebSite = any(),
-                    targetPackageName = any(),
-                    targetCertificateFingerprint = any(),
-                    relations = any(),
+                    sourceWebSite = "https://$DEFAULT_RELYING_PARTY_ID",
+                    targetPackageName = DEFAULT_PACKAGE_NAME,
+                    targetCertificateFingerprint = DEFAULT_CERT_FINGERPRINT,
+                    relations = listOf("delegate_permission/common.handle_all_urls"),
                 )
             }
+        }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `validateOrigin should return the web origin when the signature does not match and bypass is set`() =
+        runTest {
+            coEvery {
+                mockDigitalAssetLinkService.checkDigitalAssetLinksRelations(
+                    sourceWebSite = "https://$DEFAULT_RELYING_PARTY_ID",
+                    targetPackageName = DEFAULT_PACKAGE_NAME,
+                    targetCertificateFingerprint = DEFAULT_CERT_FINGERPRINT,
+                    relations = listOf("delegate_permission/common.handle_all_urls"),
+                )
+            } returns DEFAULT_ASSET_LINKS_CHECK_RESPONSE
+                .copy(linked = false)
+                .asSuccess()
+
+            val result = originManager.validateOrigin(
+                relyingPartyId = DEFAULT_RELYING_PARTY_ID,
+                callingAppInfo = mockNonPrivilegedAppInfo,
+                bypassAssetLinksValidation = true,
+            )
+
+            assertEquals(
+                ValidateOriginResult.Success("https://$DEFAULT_RELYING_PARTY_ID"),
+                result,
+            )
+        }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `validateOrigin should return the web origin when asset links are missing and bypass is set`() =
+        runTest {
+            coEvery {
+                mockDigitalAssetLinkService.checkDigitalAssetLinksRelations(
+                    sourceWebSite = "https://$DEFAULT_RELYING_PARTY_ID",
+                    targetPackageName = DEFAULT_PACKAGE_NAME,
+                    targetCertificateFingerprint = DEFAULT_CERT_FINGERPRINT,
+                    relations = listOf("delegate_permission/common.handle_all_urls"),
+                )
+            } returns RuntimeException().asFailure()
+
+            val result = originManager.validateOrigin(
+                relyingPartyId = "https://$DEFAULT_RELYING_PARTY_ID",
+                callingAppInfo = mockNonPrivilegedAppInfo,
+                bypassAssetLinksValidation = true,
+            )
+
+            assertEquals(
+                ValidateOriginResult.Success("https://$DEFAULT_RELYING_PARTY_ID"),
+                result,
+            )
         }
 
     @Suppress("MaxLineLength")

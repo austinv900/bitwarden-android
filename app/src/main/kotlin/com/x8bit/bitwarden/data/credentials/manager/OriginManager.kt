@@ -13,10 +13,11 @@ interface OriginManager {
      *
      * @param relyingPartyId The ID of the relying party that sent the request.
      * @param callingAppInfo The calling app info.
-     * @param bypassAssetLinksValidation When `true`, Google's Digital Asset Links (app-origin)
-     * verification is skipped for an unprivileged calling app. This is an intentional per-cipher
-     * override and defaults to `false`, keeping Digital Asset Links verification enabled. All other
-     * origin validation (including the privileged-app allow lists) is unaffected.
+     * @param bypassAssetLinksValidation When `true`, an unprivileged calling app whose Digital
+     * Asset Links check fails may continue with the relying party's https origin. A check that
+     * succeeds still returns [ValidateOriginResult.Success] with a null origin. This is an
+     * intentional per-cipher override and defaults to `false`. Privileged-app validation is
+     * unaffected.
      *
      * @return The result of the validation.
      */

@@ -37,12 +37,17 @@ interface BitwardenCredentialManager {
 
     /**
      * Register a new FIDO 2 credential to a users vault.
+     *
+     * @param origin Web origin for an unprivileged calling app. When null, the credential is
+     * registered with that app's signing-certificate origin. Privileged calling apps ignore this
+     * value and keep their verified web origin.
      */
     suspend fun registerFido2Credential(
         userId: String,
         callingAppInfo: CallingAppInfo,
         createPublicKeyCredentialRequest: CreatePublicKeyCredentialRequest,
         selectedCipherView: CipherView,
+        origin: String? = null,
     ): Fido2RegisterCredentialResult
 
     /**

@@ -294,6 +294,77 @@ class BitwardenCredentialManagerTest {
             assertTrue(slot.captured.isUserVerificationSupported)
         }
 
+    @Suppress("MaxLineLength")
+    @Test
+    fun `registerFido2Credential should use a provided web origin for an unprivileged calling app`() =
+        runTest {
+            val mockCipherView = createMockCipherView(number = 1)
+            val mockRegistrationResponse = createMockPublicKeyAttestationResponse(number = 1)
+            val slot = slot<RegisterFido2CredentialRequest>()
+            val webOrigin = "https://$DEFAULT_HOST"
+
+            every { json.encodeToString<Fido2AttestationResponse>(any(), any()) } returns ""
+            every {
+                json.encodeToString<PasskeyAttestationOptions>(any())
+            } returns DEFAULT_FIDO2_CREATE_REQUEST_JSON
+            every { mockCallingAppInfo.isOriginPopulated() } returns false
+            coEvery {
+                mockVaultSdkSource.registerFido2Credential(
+                    request = capture(slot),
+                    fido2CredentialStore = any(),
+                )
+            } returns mockRegistrationResponse.asSuccess()
+
+            bitwardenCredentialManager.registerFido2Credential(
+                userId = "mockUserId",
+                createPublicKeyCredentialRequest = mockCreatePublicKeyCredentialRequest,
+                selectedCipherView = mockCipherView,
+                callingAppInfo = mockCallingAppInfo,
+                origin = webOrigin,
+            )
+
+            assertEquals(
+                Origin.Web(webOrigin),
+                slot.captured.origin,
+            )
+        }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `registerFido2Credential should ignore a provided origin when the calling app is privileged`() =
+        runTest {
+            mockkStatic(CallingAppInfo::getAppSigningSignatureFingerprint)
+
+            val slot = slot<RegisterFido2CredentialRequest>()
+            every {
+                json.encodeToString<PasskeyAttestationOptions>(any())
+            } returns mockCreatePublicKeyCredentialRequest.requestJson
+            every {
+                mockCallingAppInfo.getAppSigningSignatureFingerprint()
+            } returns DEFAULT_APP_SIGNATURE.toByteArray()
+            every { mockCallingAppInfo.isOriginPopulated() } returns true
+            every { mockCreatePublicKeyCredentialRequest.origin } returns DEFAULT_WEB_ORIGIN.v1
+            coEvery {
+                mockVaultSdkSource.registerFido2Credential(
+                    request = capture(slot),
+                    fido2CredentialStore = any(),
+                )
+            } returns createMockPublicKeyAttestationResponse(number = 1).asSuccess()
+
+            bitwardenCredentialManager.registerFido2Credential(
+                userId = "mockUserId",
+                createPublicKeyCredentialRequest = mockCreatePublicKeyCredentialRequest,
+                selectedCipherView = createMockCipherView(number = 1),
+                callingAppInfo = mockCallingAppInfo,
+                origin = "https://other.example",
+            )
+
+            assertEquals(
+                DEFAULT_WEB_ORIGIN,
+                slot.captured.origin,
+            )
+        }
+
     @Test
     fun `registerFido2Credential should wrap request in webauthn json object`() =
         runTest {
@@ -686,6 +757,36 @@ class BitwardenCredentialManagerTest {
                         "https://${mockAssertionOptions.relyingPartyId}/.well-known/assetlinks.json",
                     ),
                 ),
+                requestCaptureSlot.captured.origin,
+            )
+        }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `authenticateFido2Credential should use a provided web origin for an unprivileged calling app`() =
+        runTest {
+            val requestCaptureSlot = slot<AuthenticateFido2CredentialRequest>()
+            val webOrigin = "https://$DEFAULT_HOST"
+
+            every { mockCallingAppInfo.isOriginPopulated() } returns false
+            every { Base64.encodeToString(any(), any()) } returns DEFAULT_APP_SIGNATURE
+            coEvery {
+                mockVaultSdkSource.authenticateFido2Credential(
+                    request = capture(requestCaptureSlot),
+                    fido2CredentialStore = any(),
+                )
+            } returns createMockPublicKeyAssertionResponse(number = 1).asSuccess()
+
+            bitwardenCredentialManager.authenticateFido2Credential(
+                userId = "activeUserId",
+                request = mockGetPublicKeyCredentialOption,
+                selectedCipherView = createMockCipherView(number = 1),
+                callingAppInfo = mockCallingAppInfo,
+                origin = webOrigin,
+            )
+
+            assertEquals(
+                Origin.Web(webOrigin),
                 requestCaptureSlot.captured.origin,
             )
         }

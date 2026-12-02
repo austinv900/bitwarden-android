@@ -77,6 +77,7 @@ class BitwardenCredentialManagerImpl(
         callingAppInfo: CallingAppInfo,
         createPublicKeyCredentialRequest: CreatePublicKeyCredentialRequest,
         selectedCipherView: CipherView,
+        origin: String?,
     ): Fido2RegisterCredentialResult {
         return if (callingAppInfo.isOriginPopulated()) {
             registerFido2CredentialForPrivilegedApp(
@@ -91,6 +92,7 @@ class BitwardenCredentialManagerImpl(
                 callingAppInfo = callingAppInfo,
                 createPublicKeyCredentialRequest = createPublicKeyCredentialRequest,
                 selectedCipherView = selectedCipherView,
+                origin = origin,
             )
         }
     }
@@ -299,26 +301,34 @@ class BitwardenCredentialManagerImpl(
         callingAppInfo: CallingAppInfo,
         createPublicKeyCredentialRequest: CreatePublicKeyCredentialRequest,
         selectedCipherView: CipherView,
+        origin: String?,
     ): Fido2RegisterCredentialResult {
         val clientData = ClientData.DefaultWithExtraData(callingAppInfo.packageName)
 
-        val host = getOriginUrlFromAttestationOptionsOrNull(
-            requestJson = createPublicKeyCredentialRequest.requestJson,
-        )
-            ?: return Fido2RegisterCredentialResult.Error.MissingHostUrl
+        // The SDK writes Origin.Web into clientDataJSON for any calling app. A provided origin is
+        // the relying party's https origin, supplied only after Digital Asset Links failed and the
+        // cipher opted into that fallback. Null keeps the signing-certificate origin.
+        val sdkOrigin = if (!origin.isNullOrEmpty()) {
+            Origin.Web(origin)
+        } else {
+            val host = getOriginUrlFromAttestationOptionsOrNull(
+                requestJson = createPublicKeyCredentialRequest.requestJson,
+            )
+                ?: return Fido2RegisterCredentialResult.Error.MissingHostUrl
 
-        val signatureFingerprint = callingAppInfo
-            .getSignatureFingerprintAsHexString()
-            .orEmpty()
+            val signatureFingerprint = callingAppInfo
+                .getSignatureFingerprintAsHexString()
+                .orEmpty()
 
-        val sdkOrigin = Origin.Android(
-            UnverifiedAssetLink(
-                packageName = callingAppInfo.packageName,
-                sha256CertFingerprint = signatureFingerprint,
-                host = host,
-                assetLinkUrl = host.toDigitalAssetLinkUrl(),
-            ),
-        )
+            Origin.Android(
+                UnverifiedAssetLink(
+                    packageName = callingAppInfo.packageName,
+                    sha256CertFingerprint = signatureFingerprint,
+                    host = host,
+                    assetLinkUrl = host.toDigitalAssetLinkUrl(),
+                ),
+            )
+        }
 
         return registerFido2CredentialInternal(
             userId = userId,

@@ -1188,11 +1188,11 @@ class VaultItemListingViewModel @AssistedInject constructor(
             }
 
         viewModelScope.launch {
-            // Authoritative, per-cipher Digital Asset Links gate for passkey registration. The
-            // selected cipher's ANDROID_BYPASS_DIGITALASSETSLINK override is honored here, so the
-            // check is bypassed only for that cipher; verification stays enabled by default for
-            // every other cipher. This runs at the single registration chokepoint so it covers all
-            // entry points (direct selection, user-verification success, and discouraged UV).
+            // Per-cipher Digital Asset Links gate for passkey registration. A successful check
+            // keeps the signing-certificate origin. The selected cipher's
+            // ANDROID_BYPASS_DIGITALASSETSLINK flag supplies the relying party's https origin only
+            // when that check fails. This runs at the single registration chokepoint so it covers
+            // all entry points (direct selection, user-verification success, and discouraged UV).
             val relyingPartyId = relyingPartyParser.parse(createRequest)
             val validateOriginResult = relyingPartyId?.let {
                 originManager.validateOrigin(
@@ -1217,6 +1217,7 @@ class VaultItemListingViewModel @AssistedInject constructor(
                     callingAppInfo = providerRequest.callingAppInfo,
                     createPublicKeyCredentialRequest = createRequest,
                     selectedCipherView = cipherView,
+                    origin = (validateOriginResult as? ValidateOriginResult.Success)?.origin,
                 )
             sendAction(
                 VaultItemListingsAction.Internal.Fido2RegisterCredentialResultReceive(result),

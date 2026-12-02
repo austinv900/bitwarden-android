@@ -5340,20 +5340,25 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
 
     @Suppress("MaxLineLength")
     @Test
-    fun `UserVerificationSuccess should bypass Digital Asset Links when registering a cipher that opts in`() =
+    fun `UserVerificationSuccess should register with the web origin when a bypassed cipher fails Digital Asset Links`() =
         runTest {
             val optedInCipher = cipherViewOptedIntoAssetLinkBypass()
             specialCircumstanceManager.specialCircumstance =
                 SpecialCircumstance.ProviderCreateCredential(
                     createCredentialRequest = createMockCreateCredentialRequest(number = 1),
                 )
-            stubPerCipherDigitalAssetLinksCheck()
+            stubPerCipherDigitalAssetLinksCheck(
+                bypassResult = ValidateOriginResult.Success(
+                    origin = "https://$DEFAULT_RELYING_PARTY_ID",
+                ),
+            )
             coEvery {
                 bitwardenCredentialManager.registerFido2Credential(
                     userId = any(),
                     callingAppInfo = any(),
                     createPublicKeyCredentialRequest = any(),
                     selectedCipherView = any(),
+                    origin = any(),
                 )
             } returns Fido2RegisterCredentialResult.Success(responseJson = "mockResponse")
 
@@ -5376,6 +5381,53 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
                     createPublicKeyCredentialRequest = any(),
                     selectedCipherView = optedInCipher,
                     callingAppInfo = mockCallingAppInfo,
+                    origin = "https://$DEFAULT_RELYING_PARTY_ID",
+                )
+            }
+        }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `UserVerificationSuccess should register with a null origin when a bypassed cipher passes Digital Asset Links`() =
+        runTest {
+            val optedInCipher = cipherViewOptedIntoAssetLinkBypass()
+            specialCircumstanceManager.specialCircumstance =
+                SpecialCircumstance.ProviderCreateCredential(
+                    createCredentialRequest = createMockCreateCredentialRequest(number = 1),
+                )
+            stubPerCipherDigitalAssetLinksCheck(
+                bypassResult = ValidateOriginResult.Success(origin = null),
+            )
+            coEvery {
+                bitwardenCredentialManager.registerFido2Credential(
+                    userId = any(),
+                    callingAppInfo = any(),
+                    createPublicKeyCredentialRequest = any(),
+                    selectedCipherView = any(),
+                    origin = any(),
+                )
+            } returns Fido2RegisterCredentialResult.Success(responseJson = "mockResponse")
+
+            setupFido2CreateRequest()
+            val viewModel = createVaultItemListingViewModel()
+            viewModel.trySendAction(
+                VaultItemListingsAction.UserVerificationSuccess(
+                    selectedCipherView = optedInCipher,
+                ),
+            )
+
+            coVerify(exactly = 1) {
+                originManager.validateOrigin(
+                    relyingPartyId = DEFAULT_RELYING_PARTY_ID,
+                    callingAppInfo = mockCallingAppInfo,
+                    bypassAssetLinksValidation = true,
+                )
+                bitwardenCredentialManager.registerFido2Credential(
+                    userId = DEFAULT_ACCOUNT.userId,
+                    createPublicKeyCredentialRequest = any(),
+                    selectedCipherView = optedInCipher,
+                    callingAppInfo = mockCallingAppInfo,
+                    origin = null,
                 )
             }
         }
@@ -5411,6 +5463,7 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
                     callingAppInfo = any(),
                     createPublicKeyCredentialRequest = any(),
                     selectedCipherView = any(),
+                    origin = any(),
                 )
             }
             coVerify(atLeast = 1) {
@@ -5424,14 +5477,63 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
 
     @Suppress("MaxLineLength")
     @Test
-    fun `UserVerificationSuccess should bypass Digital Asset Links when authenticating a cipher that opts in`() =
+    fun `UserVerificationSuccess should authenticate with the web origin when a bypassed cipher fails Digital Asset Links`() =
         runTest {
             val optedInCipher = cipherViewOptedIntoAssetLinkBypass()
             specialCircumstanceManager.specialCircumstance = SpecialCircumstance.Fido2Assertion(
                 fido2AssertionRequest = createMockFido2CredentialAssertionRequest(number = 1)
                     .copy(cipherId = "mockId-1"),
             )
-            stubPerCipherDigitalAssetLinksCheck()
+            stubPerCipherDigitalAssetLinksCheck(
+                bypassResult = ValidateOriginResult.Success(
+                    origin = "https://$DEFAULT_RELYING_PARTY_ID",
+                ),
+            )
+            coEvery {
+                bitwardenCredentialManager.authenticateFido2Credential(
+                    userId = any(),
+                    callingAppInfo = any(),
+                    request = any(),
+                    selectedCipherView = any(),
+                    origin = any(),
+                )
+            } returns Fido2CredentialAssertionResult.Success(responseJson = "mockResponse")
+
+            val viewModel = createVaultItemListingViewModel()
+            viewModel.trySendAction(
+                VaultItemListingsAction.UserVerificationSuccess(
+                    selectedCipherView = optedInCipher,
+                ),
+            )
+
+            coVerify(exactly = 1) {
+                originManager.validateOrigin(
+                    relyingPartyId = DEFAULT_RELYING_PARTY_ID,
+                    callingAppInfo = mockCallingAppInfo,
+                    bypassAssetLinksValidation = true,
+                )
+                bitwardenCredentialManager.authenticateFido2Credential(
+                    userId = DEFAULT_ACCOUNT.userId,
+                    request = any(),
+                    selectedCipherView = optedInCipher,
+                    callingAppInfo = mockCallingAppInfo,
+                    origin = "https://$DEFAULT_RELYING_PARTY_ID",
+                )
+            }
+        }
+
+    @Suppress("MaxLineLength")
+    @Test
+    fun `UserVerificationSuccess should authenticate with a null origin when a bypassed cipher passes Digital Asset Links`() =
+        runTest {
+            val optedInCipher = cipherViewOptedIntoAssetLinkBypass()
+            specialCircumstanceManager.specialCircumstance = SpecialCircumstance.Fido2Assertion(
+                fido2AssertionRequest = createMockFido2CredentialAssertionRequest(number = 1)
+                    .copy(cipherId = "mockId-1"),
+            )
+            stubPerCipherDigitalAssetLinksCheck(
+                bypassResult = ValidateOriginResult.Success(origin = null),
+            )
             coEvery {
                 bitwardenCredentialManager.authenticateFido2Credential(
                     userId = any(),
@@ -7032,10 +7134,13 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
         )
 
     /**
-     * Request-level checks pass `bypassAssetLinksValidation = false`. The per-cipher field is
-     * what flips the flag at register and assert time.
+     * Request-level checks pass `bypassAssetLinksValidation = false` and fail closed.
+     * [bypassResult] is what a per-cipher bypass returns: a null origin when Digital Asset Links
+     * passed, or the web origin when they failed and the cipher recovered.
      */
-    private fun stubPerCipherDigitalAssetLinksCheck() {
+    private fun stubPerCipherDigitalAssetLinksCheck(
+        bypassResult: ValidateOriginResult = ValidateOriginResult.Error.PasskeyNotSupportedForApp,
+    ) {
         coEvery {
             originManager.validateOrigin(
                 relyingPartyId = any(),
@@ -7044,7 +7149,7 @@ class VaultItemListingViewModelTest : BaseViewModelTest() {
             )
         } answers {
             if (thirdArg<Boolean>()) {
-                ValidateOriginResult.Success(origin = null)
+                bypassResult
             } else {
                 ValidateOriginResult.Error.PasskeyNotSupportedForApp
             }
