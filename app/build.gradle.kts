@@ -4,6 +4,7 @@ import com.android.utils.cxx.io.removeExtensionIfPresent
 import com.google.firebase.crashlytics.buildtools.gradle.tasks.InjectMappingFileIdTask
 import com.google.firebase.crashlytics.buildtools.gradle.tasks.UploadMappingFileTask
 import com.google.gms.googleservices.GoogleServicesTask
+import org.gradle.api.tasks.testing.Test
 import org.gradle.kotlin.dsl.support.uppercaseFirstChar
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.io.FileInputStream
@@ -341,6 +342,56 @@ afterEvaluate {
     fdroidTasksToDisable
         .filter { it.name.contains("Fdroid") }
         .forEach { it.enabled = false }
+}
+
+// Robolectric fetches these at test startup with HttpURLConnection and does not retry.
+// Fork CI run 46790701629 failed 83 Robolectric classes with HTTP 429 from Maven Central
+// for android-all-instrumented before any test body ran. Gradle resolves the jars (and
+// retries 429s); unit tests then see them in the local repository Robolectric checks first.
+//
+// Versions Robolectric 4.16.1 requests for the SDKs this module's unit tests use:
+// API 36 (Config.NEWEST_SDK), API 33 (TIRAMISU), and API 32 (S_V2).
+// Each version is its own configuration: Gradle would otherwise keep only the highest
+// version of org.robolectric:android-all-instrumented.
+val robolectricInstrumentedJars = listOf(
+    "16-robolectric-13921718-i7",
+    "13-robolectric-9030017-i7",
+    "12.1-robolectric-8229987-i7",
+)
+val robolectricJarFiles = robolectricInstrumentedJars.map { version ->
+    configurations.detachedConfiguration(
+        dependencies.create("org.robolectric:android-all-instrumented:$version"),
+    ).apply {
+        isTransitive = false
+    }.incoming.files
+}
+val robolectricMavenRepo = layout.buildDirectory.dir("robolectric-maven-repo")
+
+val installRobolectricAndroidJars = tasks.register("installRobolectricAndroidJars") {
+    description = "Installs preinstrumented Robolectric android-all jars for unit tests."
+    robolectricJarFiles.forEach { inputs.files(it) }
+    val repoDir = robolectricMavenRepo
+    outputs.dir(repoDir)
+    doLast {
+        val repository = repoDir.get().asFile
+        robolectricJarFiles.flatMap { it.files }.forEach { jar ->
+            val prefix = "android-all-instrumented-"
+            check(jar.name.startsWith(prefix) && jar.name.endsWith(".jar")) {
+                "Unexpected Robolectric android-all jar: ${jar.name}"
+            }
+            val version = jar.name.removePrefix(prefix).removeSuffix(".jar")
+            val destination = repository.resolve(
+                "org/robolectric/android-all-instrumented/$version/${jar.name}",
+            )
+            destination.parentFile.mkdirs()
+            jar.copyTo(destination, overwrite = true)
+        }
+    }
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(installRobolectricAndroidJars)
+    systemProperty("maven.repo.local", robolectricMavenRepo.get().asFile.absolutePath)
 }
 
 private fun renameFile(path: String, newName: String) {
