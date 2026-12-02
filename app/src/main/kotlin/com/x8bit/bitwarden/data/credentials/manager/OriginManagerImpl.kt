@@ -1,7 +1,6 @@
 package com.x8bit.bitwarden.data.credentials.manager
 
 import androidx.credentials.provider.CallingAppInfo
-import com.bitwarden.core.data.manager.dispatcher.DispatcherManager
 import com.bitwarden.network.service.DigitalAssetLinkService
 import com.bitwarden.ui.platform.base.util.prefixHttpsIfNecessary
 import com.x8bit.bitwarden.data.credentials.model.ValidateOriginResult
@@ -9,20 +8,11 @@ import com.x8bit.bitwarden.data.credentials.repository.PrivilegedAppRepository
 import com.x8bit.bitwarden.data.platform.manager.AssetManager
 import com.x8bit.bitwarden.data.platform.util.getSignatureFingerprintAsHexString
 import com.x8bit.bitwarden.data.platform.util.validatePrivilegedApp
-import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import timber.log.Timber
-import java.io.IOException
 
 private const val GOOGLE_ALLOW_LIST_FILE_NAME = "fido2_privileged_google.json"
 private const val COMMUNITY_ALLOW_LIST_FILE_NAME = "fido2_privileged_community.json"
 private const val DELEGATE_PERMISSION_HANDLE_ALL_URLS = "delegate_permission/common.handle_all_urls"
-private const val ASSET_LINKS_WELL_KNOWN_PATH = "/.well-known/assetlinks.json"
-private const val HTTPS_DEFAULT_PORT = 443
-private const val HTTP_DEFAULT_PORT = 80
 
 /**
  * Primary implementation of [OriginManager].
@@ -31,8 +21,6 @@ class OriginManagerImpl(
     private val assetManager: AssetManager,
     private val digitalAssetLinkService: DigitalAssetLinkService,
     private val privilegedAppRepository: PrivilegedAppRepository,
-    private val dispatcherManager: DispatcherManager,
-    private val okHttpClient: OkHttpClient,
 ) : OriginManager {
 
     override suspend fun validateOrigin(
@@ -51,77 +39,18 @@ class OriginManagerImpl(
             callingAppInfo = callingAppInfo,
         )
         // A linked app keeps the signing-certificate origin even when the cipher opts into the
-        // fallback. The web origin is only for a failed check, where that certificate hash no
-        // longer matches the relying party's asset links.
+        // fallback. A failed check with the bypass on uses that same null origin, so the SDK
+        // stamps android:apk-key-hash for the calling app.
         if (assetLinkResult is ValidateOriginResult.Success || !bypassAssetLinksValidation) {
             return assetLinkResult
         }
 
-        val canonicalOrigin = resolveCanonicalWebOrigin(relyingPartyId)
         Timber.w(
             "Bypassing Digital Asset Links validation for calling app %s; " +
-                "canonical web origin %s.",
+                "using native apk-key-hash origin.",
             callingAppInfo.packageName,
-            canonicalOrigin,
         )
-        return ValidateOriginResult.Success(origin = canonicalOrigin)
-    }
-
-    /**
-     * Web origin used when asset-link validation failed and the cipher bypass is on.
-     *
-     * Google's hosted verifier does not follow redirects. A relying party that redirects
-     * `https://<rpId>/.well-known/assetlinks.json` (State Farm sends the apex host to `www`)
-     * registers passkeys under that final host. A network failure, or a response that does
-     * not change the origin, keeps `https://<rpId>`.
-     */
-    private suspend fun resolveCanonicalWebOrigin(relyingPartyId: String): String {
-        val fallbackOrigin = relyingPartyId.prefixHttpsIfNecessary()
-        val assetLinksUrl = fallbackOrigin
-            .toHttpUrlOrNull()
-            ?.newBuilder()
-            ?.encodedPath(ASSET_LINKS_WELL_KNOWN_PATH)
-            ?.query(null)
-            ?.fragment(null)
-            ?.build()
-            ?: return fallbackOrigin
-
-        val resolvedOrigin = try {
-            withContext(dispatcherManager.io) {
-                val request = Request.Builder()
-                    .url(assetLinksUrl)
-                    .get()
-                    .build()
-                okHttpClient.newCall(request).execute().use { response ->
-                    response.request.url.webOriginOrNull()
-                }
-            }
-        } catch (error: IOException) {
-            Timber.w(
-                error,
-                "Could not resolve asset links redirect for %s; using %s.",
-                relyingPartyId,
-                fallbackOrigin,
-            )
-            null
-        }
-
-        return resolvedOrigin
-            ?.takeUnless { it.equals(fallbackOrigin, ignoreCase = true) }
-            ?: fallbackOrigin
-    }
-
-    /**
-     * `scheme://host` of this URL, including a non-default port. Null for other schemes.
-     */
-    private fun HttpUrl.webOriginOrNull(): String? {
-        if (scheme != "https" && scheme != "http") {
-            return null
-        }
-        val formattedHost = if (':' in host) "[$host]" else host
-        val defaultPort = if (scheme == "https") HTTPS_DEFAULT_PORT else HTTP_DEFAULT_PORT
-        val authority = if (port == defaultPort) formattedHost else "$formattedHost:$port"
-        return "$scheme://$authority"
+        return ValidateOriginResult.Success(origin = null)
     }
 
     private suspend fun validateCallingApplicationAssetLinks(

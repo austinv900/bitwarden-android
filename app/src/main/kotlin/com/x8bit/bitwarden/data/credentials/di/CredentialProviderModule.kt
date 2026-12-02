@@ -36,9 +36,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.serialization.json.Json
-import okhttp3.OkHttpClient
 import java.time.Clock
-import java.util.concurrent.TimeUnit
 import javax.inject.Singleton
 
 /**
@@ -97,20 +95,11 @@ object CredentialProviderModule {
         assetManager: AssetManager,
         digitalAssetLinkService: DigitalAssetLinkService,
         privilegedAppRepository: PrivilegedAppRepository,
-        dispatcherManager: DispatcherManager,
     ): OriginManager =
         OriginManagerImpl(
             assetManager = assetManager,
             digitalAssetLinkService = digitalAssetLinkService,
             privilegedAppRepository = privilegedAppRepository,
-            dispatcherManager = dispatcherManager,
-            // This request goes to the relying party's host. It must not carry Bitwarden
-            // auth headers, cookies, or the mTLS client certificate used for our own APIs.
-            okHttpClient = OkHttpClient.Builder()
-                .followRedirects(true)
-                .followSslRedirects(true)
-                .callTimeout(ASSET_LINKS_REDIRECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                .build(),
         )
 
     @Provides
@@ -164,5 +153,3 @@ object CredentialProviderModule {
     fun provideCredentialProviderRequestManager(): CredentialProviderRequestManager =
         CredentialProviderRequestManagerImpl()
 }
-
-private const val ASSET_LINKS_REDIRECT_TIMEOUT_SECONDS = 10L
