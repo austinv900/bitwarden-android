@@ -305,9 +305,9 @@ class BitwardenCredentialManagerImpl(
     ): Fido2RegisterCredentialResult {
         val clientData = ClientData.DefaultWithExtraData(callingAppInfo.packageName)
 
-        // The SDK writes Origin.Web into clientDataJSON for any calling app. A provided origin is
-        // the relying party's https origin, supplied only after Digital Asset Links failed and the
-        // cipher opted into that fallback. Null keeps the signing-certificate origin.
+        // Null keeps the calling app's signing-certificate origin (android:apk-key-hash),
+        // including after a failed Digital Asset Links check that the cipher chose to bypass.
+        // A non-empty value is sent as a web origin.
         val sdkOrigin = if (!origin.isNullOrEmpty()) {
             Origin.Web(origin)
         } else {
