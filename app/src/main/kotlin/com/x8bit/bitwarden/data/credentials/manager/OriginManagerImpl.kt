@@ -28,22 +28,31 @@ class OriginManagerImpl(
         callingAppInfo: CallingAppInfo,
         bypassAssetLinksValidation: Boolean,
     ): ValidateOriginResult {
-        return if (callingAppInfo.isOriginPopulated()) {
+        if (callingAppInfo.isOriginPopulated()) {
             // Privileged apps are validated against the signing-certificate allow lists; this path
             // is unaffected by the Digital Asset Links bypass.
-            validatePrivilegedAppOrigin(relyingPartyId, callingAppInfo)
-        } else if (bypassAssetLinksValidation) {
-            // The target cipher has explicitly opted into bypassing Google's Digital Asset Links
-            // verification. Skip only the asset-links check; all other FIDO2 validation still runs.
-            Timber.w(
-                "Bypassing Digital Asset Links validation for calling app %s due to a per-cipher " +
-                    "ANDROID_BYPASS_DIGITALASSETSLINK override.",
-                callingAppInfo.packageName,
-            )
-            ValidateOriginResult.Success(origin = null)
-        } else {
-            validateCallingApplicationAssetLinks(relyingPartyId, callingAppInfo)
+            return validatePrivilegedAppOrigin(relyingPartyId, callingAppInfo)
         }
+
+        val assetLinkResult = validateCallingApplicationAssetLinks(
+            relyingPartyId = relyingPartyId,
+            callingAppInfo = callingAppInfo,
+        )
+        // A linked app keeps the signing-certificate origin even when the cipher opts into the
+        // fallback. The web origin is only for a failed check, where that certificate hash no
+        // longer matches the relying party's asset links.
+        if (assetLinkResult is ValidateOriginResult.Success || !bypassAssetLinksValidation) {
+            return assetLinkResult
+        }
+
+        Timber.w(
+            "Bypassing Digital Asset Links validation for calling app %s due to a per-cipher " +
+                "ANDROID_BYPASS_DIGITALASSETSLINK override.",
+            callingAppInfo.packageName,
+        )
+        return ValidateOriginResult.Success(
+            origin = relyingPartyId.prefixHttpsIfNecessary(),
+        )
     }
 
     private suspend fun validateCallingApplicationAssetLinks(

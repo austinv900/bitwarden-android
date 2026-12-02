@@ -10,7 +10,10 @@ sealed class ValidateOriginResult {
     /**
      * Represents a successful origin validation.
      *
-     * @param origin The origin of the calling app, or null if the calling app is not privileged.
+     * @param origin The web origin to use for the FIDO 2 ceremony, or null to select the calling
+     * app's signing-certificate origin. Null when an unprivileged app's Digital Asset Links check
+     * succeeded. An https origin is supplied for a privileged app, and for an unprivileged app
+     * whose Digital Asset Links check failed while bypass was enabled.
      */
     data class Success(val origin: String?) : ValidateOriginResult()
 
